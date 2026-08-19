@@ -2,8 +2,14 @@
 
 import asyncio
 import json
+import logging
 import math
+import os
 from datetime import datetime, timezone
+
+os.environ["FASTMCP_LOG_LEVEL"] = "ERROR"
+logging.getLogger("fastmcp").setLevel(logging.ERROR)
+logging.getLogger("mcp").setLevel(logging.ERROR)
 
 from fastmcp import FastMCP
 
