@@ -5,7 +5,9 @@ import json
 import logging
 import math
 import os
+import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 
 os.environ["FASTMCP_LOG_LEVEL"] = "ERROR"
 logging.getLogger("fastmcp").setLevel(logging.ERROR)
@@ -396,7 +398,82 @@ async def manage_cache(action: str = "status") -> str:
         return f"Cache: {len(files)} files, {total_mb:.1f} MB in {CACHE_DIR}"
 
 
+XYGRIB_APP = Path("/Applications/XyGrib.app")
+XYGRIB_BIN = XYGRIB_APP / "Contents" / "MacOS" / "XyGrib"
+
+
+@mcp.tool()
+async def open_xygrib(
+    spot_name: str | None = None,
+    lat: float | None = None,
+    lon: float | None = None,
+    hours_ahead: int = 72,
+    data_type: str = "wave",
+) -> str:
+    """Launch the XyGrib desktop app with freshly downloaded GRIB data.
+
+    Downloads forecast data for the given spot or coordinates, then opens
+    XyGrib with the GRIB file loaded so you can see the visualization.
+
+    Args:
+        spot_name: Name of a surf spot (e.g. 'trestles'). Overrides lat/lon.
+        lat: Latitude (if not using a spot name).
+        lon: Longitude (if not using a spot name).
+        hours_ahead: Forecast hours to download (default 72).
+        data_type: 'wave', 'atmospheric', or 'both'.
+    """
+    if not XYGRIB_BIN.exists():
+        return f"XyGrib not found at {XYGRIB_APP}. Build it from /Users/nfox/github/xygrib/ first."
+
+    if spot_name:
+        spot = get_spot(spot_name)
+        if not spot:
+            return f"Unknown spot '{spot_name}'. Use list_surf_spots to see available spots."
+        lat, lon = spot.lat, spot.lon
+
+    if lat is None or lon is None:
+        return "Provide either a spot_name or lat/lon coordinates."
+
+    margin = 3.0
+    forecast_hours = list(range(0, min(hours_ahead, 120) + 1, 3))
+    grib_files = []
+
+    if data_type in ("wave", "both"):
+        files = await download_wave_grib(
+            lat - margin, lat + margin, lon - margin, lon + margin, forecast_hours
+        )
+        grib_files.extend(files)
+
+    if data_type in ("atmospheric", "both"):
+        files = await download_gfs_grib(
+            lat - margin, lat + margin, lon - margin, lon + margin, forecast_hours
+        )
+        grib_files.extend(files)
+
+    if not grib_files:
+        return "Failed to download GRIB data."
+
+    file_to_open = str(grib_files[0])
+    subprocess.Popen(
+        ["open", "-a", str(XYGRIB_APP), file_to_open],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    region = f"{lat}°N, {lon}°W" if lon < 0 else f"{lat}°N, {lon}°E"
+    return (
+        f"Launched XyGrib with {len(grib_files)} GRIB files for {region}.\n"
+        f"Data type: {data_type}, forecast hours: 0-{forecast_hours[-1]}.\n"
+        f"First file: {file_to_open}\n\n"
+        f"To load additional files, use File > Open in XyGrib and browse:\n{CACHE_DIR}"
+    )
+
+
 def main():
+    import signal
+    import sys
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     mcp.run(transport="stdio")
 
 
